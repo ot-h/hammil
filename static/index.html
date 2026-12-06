@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>حمّل — نزّل المقاطع بأعلى جودة</title>
+  <meta name="description" content="الصق رابط أي مقطع من تيك توك، إنستقرام، يوتيوب، إكس، سناب وغيرها ونزّله بأعلى جودة.">
+  <meta name="theme-color" content="#0f0f12" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="حمّل">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="app">
+    <header class="top">
+      <div class="brand">
+        <img src="/icons/icon.svg" alt="" width="36" height="36">
+        <div>
+          <h1>حمّل</h1>
+          <p>أي مقطع، بأعلى جودة متاحة</p>
+        </div>
+      </div>
+    </header>
+
+    <!-- إدخال الرابط -->
+    <section class="card" id="inputCard">
+      <form id="form" autocomplete="off">
+        <label class="field">
+          <input id="url" type="url" inputmode="url" placeholder="الصق رابط المقطع هنا" dir="ltr" aria-label="رابط المقطع">
+          <button type="button" class="clear" id="clear" aria-label="مسح" hidden>✕</button>
+        </label>
+
+        <div class="mode" role="radiogroup" aria-label="نوع التحميل">
+          <button type="button" class="on" data-mode="video" role="radio" aria-checked="true">فيديو</button>
+          <button type="button" data-mode="audio" role="radio" aria-checked="false">صوت فقط</button>
+        </div>
+
+        <button type="submit" class="primary" id="go">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>
+          <span id="goLabel">الصق وحمّل</span>
+        </button>
+      </form>
+    </section>
+
+    <!-- التقدم -->
+    <section class="card status" id="statusCard" hidden>
+      <div class="status-row">
+        <div class="spinner" aria-hidden="true"></div>
+        <div>
+          <strong id="stageText">جاري التحليل…</strong>
+          <small id="stageSub">نختار أعلى جودة متاحة</small>
+        </div>
+        <span class="pct" id="pct"></span>
+      </div>
+      <div class="bar"><i id="barFill"></i></div>
+    </section>
+
+    <!-- النتيجة -->
+    <section class="card result" id="resultCard" hidden>
+      <div class="thumb" id="thumbBox">
+        <img id="thumb" alt="" referrerpolicy="no-referrer">
+        <span class="dur" id="dur" hidden></span>
+      </div>
+      <div class="meta">
+        <span class="platform" id="platform"></span>
+        <h2 id="title"></h2>
+      </div>
+
+      <div class="stats">
+        <div class="stat big"><small>الجودة</small><b id="quality"></b></div>
+        <div class="stat big"><small>الحجم</small><b id="size"></b></div>
+        <div class="stat" id="resStat"><small>الأبعاد</small><b id="res"></b></div>
+        <div class="stat" id="fpsStat"><small>الإطارات</small><b id="fps"></b></div>
+        <div class="stat" id="codecStat"><small>الترميز</small><b id="codec"></b></div>
+      </div>
+
+      <button class="primary" id="save">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>
+        <span id="saveLabel">حفظ في الجهاز</span>
+      </button>
+      <p class="hint" id="saveHint"></p>
+      <button class="ghost" id="again">تحميل مقطع ثاني</button>
+    </section>
+
+    <!-- خطأ -->
+    <section class="card error" id="errorCard" hidden>
+      <strong>ما زبط التحميل</strong>
+      <p id="errorText"></p>
+      <button class="ghost" id="retry">حاول مرة ثانية</button>
+    </section>
+
+    <section class="platforms">
+      <span>تيك توك</span><span>إنستقرام</span><span>يوتيوب</span><span>إكس</span>
+      <span>سناب شات</span><span>فيسبوك</span><span>ريديت</span><span>بنترست</span>
+      <span>ثريدز</span><span>تويتش</span><span>فيميو</span><span>وغيرها كثير</span>
+    </section>
+
+    <details class="help">
+      <summary>كيف أحمّل بضغطتين من داخل التطبيق؟</summary>
+      <div class="help-body">
+        <h3>أندرويد</h3>
+        <ol>
+          <li>افتح الموقع في Chrome ← القائمة ⋮ ← <b>إضافة إلى الشاشة الرئيسية</b> (أو تثبيت التطبيق).</li>
+          <li>من أي تطبيق: <b>مشاركة</b> ← اختر <b>حمّل</b>. يبدأ التحميل بأعلى جودة وينحفظ تلقائياً.</li>
+        </ol>
+        <h3>آيفون</h3>
+        <ol>
+          <li>افتح الموقع في Safari ← زر المشاركة ← <b>إضافة إلى الشاشة الرئيسية</b>.</li>
+          <li>للتحميل من زر المشاركة مباشرة، سوّ اختصار مرة وحدة في تطبيق <b>الاختصارات</b>:
+            <ol>
+              <li><b>+</b> ← سمّه «حمّل» ← من ⓘ فعّل <b>إظهار في ورقة المشاركة</b>.</li>
+              <li>إجراء <b>ترميز URL</b> على <b>مدخلات الاختصار</b>.</li>
+              <li>إجراء <b>الحصول على محتويات عنوان URL</b> بهذا الرابط، وبعده متغير «نص مُرمّز URL»:
+                <code id="shortcutUrl" dir="ltr"></code></li>
+              <li>إجراء <b>حفظ إلى ألبوم الصور</b>.</li>
+            </ol>
+            بعدها: مشاركة ← <b>حمّل</b>، وينحفظ المقطع في الصور مباشرة.</li>
+          <li>أو: انسخ الرابط ← افتح التطبيق ← اضغط <b>الصق وحمّل</b>.</li>
+        </ol>
+      </div>
+    </details>
+  </main>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
