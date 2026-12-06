@@ -2,7 +2,10 @@
 حمّل — خادم تحميل المقاطع بأعلى جودة.
 يستقبل الرابط، ينزّل المقطع بأفضل جودة متاحة (يدمج الصورة والصوت)، ثم يرسله للجوال.
 """
+import ipaddress
 import os
+import socket
+from collections import defaultdict, deque
 import re
 import shutil
 import tempfile
@@ -12,11 +15,12 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from yt_dlp import YoutubeDL
+from yt_dlp.utils import match_filter_func
 
 BASE = Path(__file__).parent
 STATIC = BASE / "static"
@@ -25,7 +29,10 @@ WORK.mkdir(exist_ok=True)
 
 KEEP_SECONDS = 30 * 60          # نحذف الملفات بعد نصف ساعة
 MAX_PARALLEL = int(os.environ.get("MAX_PARALLEL", "2"))
-COOKIES = os.environ.get("COOKIES_FILE")  # اختياري: cookies.txt لإنستقرام/يوتيوب
+COOKIES = os.environ.get("COOKIES_FILE")
+MAX_BYTES = int(os.environ.get("MAX_MB", "2000")) * 1024 * 1024   # أقصى حجم ملف
+MAX_DURATION = int(os.environ.get("MAX_MINUTES", "180")) * 60     # أقصى مدة مقطع
+RATE_LIMIT = int(os.environ.get("RATE_LIMIT", "30"))              # طلبات لكل 10 دقائق لكل جهاز  # اختياري: cookies.txt لإنستقرام/يوتيوب
 
 
 def find_ffmpeg() -> str | None:
@@ -83,6 +90,10 @@ def ydl_options(job_dir: Path, mode: str, hook, compat: bool = False) -> dict:
         "fragment_retries": 5,
         "progress_hooks": [hook],
         "postprocessor_hooks": [hook],
+        # أمان: نمنع المستخرج العام (يفتح أي رابط) ونحدّ الحجم والمدة والبث المباشر
+        "allowed_extractors": ["default", "-generic"],
+        "max_filesize": MAX_BYTES,
+        "match_filter": match_filter_func(f"!is_live & duration <? {MAX_DURATION}"),
     }
     # يوتيوب يحتاج محرّك JavaScript (deno أو node) لفك أعلى الجودات
     runtimes = {name: {} for name in ("deno", "node") if shutil.which(name)}
@@ -210,6 +221,10 @@ def friendly_error(msg: str) -> str:
         return "المقطع خاص أو المنصة تطلب تسجيل دخول. جرّب مقطع عام."
     if "not available" in m or "removed" in m or "404" in m:
         return "المقطع غير متوفر أو انحذف."
+    if "larger than max-filesize" in m or "file is larger" in m:
+        return "المقطع أكبر من الحد المسموح (2 جيجا)."
+    if "is live" in m or "does not pass filter" in m:
+        return "ما نقدر نحمّل بث مباشر أو مقطع أطول من 3 ساعات."
     if "no video" in m:
         return "ما فيه فيديو في هذا الرابط (يمكن صورة فقط)."
     return "صار خطأ أثناء التحميل. جرّب مرة ثانية بعد شوي."
@@ -240,7 +255,38 @@ def extract_url(text: str) -> str:
     m = URL_RE.search(text or "")
     if not m:
         raise HTTPException(400, "ما لقيت رابط في النص")
-    return m.group(0).rstrip(").,،")
+    url = m.group(0).rstrip(").,،")
+    check_public_host(url)
+    return url
+
+
+def check_public_host(url: str):
+    """نرفض الروابط اللي تشير لعناوين داخلية (localhost، الشبكة المحلية، بيانات السيرفر)."""
+    from urllib.parse import urlsplit
+    host = urlsplit(url).hostname or ""
+    try:
+        addrs = {ai[4][0] for ai in socket.getaddrinfo(host, None)}
+    except socket.gaierror:
+        raise HTTPException(400, "الرابط غير صحيح")
+    for a in addrs:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        if not ip.is_global:
+            raise HTTPException(400, "الرابط غير مسموح")
+
+
+hits: dict[str, deque] = defaultdict(deque)
+
+
+def rate_limit(request: Request):
+    ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+          or (request.client.host if request.client else "?"))
+    now = time.time()
+    q = hits[ip]
+    while q and q[0] < now - 600:
+        q.popleft()
+    if len(q) >= RATE_LIMIT:
+        raise HTTPException(429, "طلبات كثيرة، استنى شوي وجرّب")
+    q.append(now)
 
 
 app = FastAPI(title="حمّل")
@@ -257,7 +303,8 @@ def public(job: dict) -> dict:
 
 
 @app.post("/api/jobs")
-def create_job(body: JobIn):
+def create_job(body: JobIn, request: Request):
+    rate_limit(request)
     url = extract_url(body.url)
     mode = "audio" if body.mode == "audio" else "video"
     job_id = uuid.uuid4().hex[:12]
@@ -296,8 +343,9 @@ def job_file(job_id: str):
 
 
 @app.get("/api/download")
-def direct_download(url: str = Query(...), mode: str = "video", compat: bool = True):
+def direct_download(request: Request, url: str = Query(...), mode: str = "video", compat: bool = True):
     """للاختصار في الآيفون: يستقبل الرابط ويرجّع الملف مباشرة."""
+    rate_limit(request)
     url = extract_url(url)
     mode = "audio" if mode == "audio" else "video"
     job_id = uuid.uuid4().hex[:12]
