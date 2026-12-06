@@ -4,6 +4,7 @@
 """
 import ipaddress
 import os
+import sys
 import socket
 from collections import defaultdict, deque
 import re
@@ -21,6 +22,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import match_filter_func
+
+# السجلات ما تطيح بسبب إيموجي أو أحرف عربية في أسماء الملفات
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
 
 BASE = Path(__file__).parent
 STATIC = BASE / "static"
@@ -119,8 +127,10 @@ def ydl_options(job_dir: Path, mode: str, hook, compat: bool = False) -> dict:
         opts["format"] = "bv*+ba/b"
         if compat:
             # الآيفون: استوديو الصور يقبل H.264/H.265 فقط، فنختار أعلى دقة بهذه الترميزات
-            ok = "[vcodec~='^(avc|h264|hev|hvc|h265)']"
-            opts["format"] = f"bv*{ok}+ba/b{ok}/bv*+ba/b"
+            # 1) ترميز معروف إنه يشتغل  2) ترميز غير معروف لكنه مو VP9/AV1  3) أي شي (ونحوّله بعدين)
+            ok = "[vcodec~='^(avc|h26|hev|hvc)']"
+            unknown_ok = "[vcodec!~=?'^(vp|av)']"
+            opts["format"] = f"bv*{ok}+ba/b{ok}/b{unknown_ok}/bv*{unknown_ok}+ba/bv*+ba/b"
         opts["format_sort"] = ["res", "fps", "vcodec:h264", "acodec:aac", "br"]
         opts["merge_output_format"] = "mp4"
     return opts
@@ -217,6 +227,57 @@ def fetch_image(url: str, dest_stem: Path) -> Path:
     return path
 
 
+def ffmpeg_bin() -> str:
+    if FFMPEG_DIR:
+        return str(Path(FFMPEG_DIR) / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def probe_video(path: Path) -> tuple[str | None, str | None]:
+    """يقرأ ترميز الفيديو الفعلي ووسمه (مثل hvc1/hev1) من الملف نفسه."""
+    import subprocess
+    r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-i", str(path)],
+                       capture_output=True, text=True, errors="ignore")
+    m = re.search(r"Video: (\w+)[^\n]*?\((\w{4}) / 0x", r.stderr) or re.search(r"Video: (\w+)", r.stderr)
+    if not m:
+        return None, None
+    return m.group(1).lower(), (m.group(2).lower() if m.lastindex and m.lastindex > 1 else None)
+
+
+def probe_vcodec(path: Path) -> str | None:
+    return probe_video(path)[0]
+
+
+def retag_hvc1(path: Path) -> Path:
+    """H.265 بوسم hev1 ما يشتغل في الآيفون؛ نغيّر الوسم لـ hvc1 بدون إعادة ترميز (ثواني)."""
+    import subprocess
+    out = path.with_name(path.stem + " (iPhone).mp4")
+    r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-y", "-i", str(path), "-c", "copy",
+                        "-tag:v", "hvc1", "-movflags", "+faststart", str(out)],
+                       capture_output=True, text=True, errors="ignore", timeout=600)
+    if r.returncode != 0 or not out.exists():
+        raise RuntimeError("retag failed: " + r.stderr[-300:])
+    path.unlink(missing_ok=True)
+    return out
+
+
+IPHONE_OK = {"h264", "hevc"}
+
+
+def to_h264(path: Path) -> Path:
+    """يحوّل المقطع إلى H.264/AAC عشان يشتغل وينحفظ في الآيفون."""
+    import subprocess
+    out = path.with_name(path.stem + " (iPhone).mp4")
+    cmd = [ffmpeg_bin(), "-hide_banner", "-y", "-i", str(path),
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=3600)
+    if r.returncode != 0 or not out.exists():
+        raise RuntimeError("convert failed: " + r.stderr[-300:])
+    path.unlink(missing_ok=True)
+    return out
+
+
 def item_from_video(path: Path, info: dict, mode: str) -> dict:
     return {"path": str(path), "kind": "audio" if mode == "audio" else "video",
             "width": info.get("width"), "height": info.get("height"),
@@ -287,6 +348,15 @@ def fetch_with_gallerydl(job_dir: Path, url: str):
 
 
 def run_job(job_id: str, url: str, mode: str, compat: bool = False):
+    """غلاف: أي خطأ غير متوقع يتحول لرسالة بدل ما يعلق الطلب."""
+    try:
+        _run_job(job_id, url, mode, compat)
+    except Exception as e:  # noqa: BLE001
+        print(f"[job {job_id}] crashed -> {e!r}", flush=True)
+        update(job_id, stage="error", error=friendly_error(str(e)))
+
+
+def _run_job(job_id: str, url: str, mode: str, compat: bool = False):
     job_dir = WORK / job_id
     job_dir.mkdir(exist_ok=True)
 
@@ -327,6 +397,26 @@ def run_job(job_id: str, url: str, mode: str, compat: bool = False):
             print(f"[job {job_id}] {url} -> {msg}", flush=True)
             update(job_id, stage="error", error=friendly_error(msg))
             return
+
+        if compat and mode != "audio":
+            for it in items:
+                if it["kind"] != "video":
+                    continue
+                p = Path(it["path"])
+                codec, tag = probe_video(p)
+                print(f"[job {job_id}] {p.name}: codec={codec} tag={tag}", flush=True)
+                if codec == "hevc" and tag and tag != "hvc1":
+                    try:
+                        it["path"] = str(retag_hvc1(p))
+                    except Exception as e:  # noqa: BLE001
+                        print(f"[job {job_id}] retag -> {e}", flush=True)
+                elif codec and codec not in IPHONE_OK:
+                    update(job_id, stage="converting", progress=None)
+                    try:
+                        it["path"] = str(to_h264(p))
+                        it["vcodec"] = "H.264"
+                    except Exception as e:  # noqa: BLE001
+                        print(f"[job {job_id}] convert -> {e}", flush=True)
 
         public_items = []
         for it in items:
