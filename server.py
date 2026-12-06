@@ -163,6 +163,9 @@ MEDIA_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
 POST_EXTRACTORS = ("instagram", "tiktok", "twitter", "threads", "facebook",
                    "reddit", "pinterest", "snapchat", "tumblr", "bluesky", "vk")
 MAX_ITEMS = 20
+GALLERY_ALLOWED = {"instagram", "tiktok", "twitter", "pinterest", "reddit", "tumblr",
+                   "bluesky", "threads", "facebook", "vk", "imgur", "flickr",
+                   "deviantart", "artstation", "weibo", "pixiv"}
 gallery_lock = threading.Lock()
 
 
@@ -180,17 +183,37 @@ def image_size(path: Path):
         return (None, None)
 
 
+MAX_IMAGE_BYTES = 50 * 1024 * 1024
+
+
 def fetch_image(url: str, dest_stem: Path) -> Path:
-    check_public_host(url)
+    """تنزيل صورة مع فحص كل تحويل (redirect) ورفض أي شي مو صورة."""
     import urllib.request
+
+    class SafeRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            check_public_host(newurl)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    check_public_host(url)
+    opener = urllib.request.build_opener(SafeRedirect)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        ctype = (r.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
-        data = r.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise RuntimeError("larger than max-filesize")
-    path = dest_stem.parent / f"{dest_stem.name}.{MEDIA_EXT.get(ctype, 'jpg')}"
-    path.write_bytes(data)
+    with opener.open(req, timeout=30) as r:
+        ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if not ctype.startswith("image/"):
+            raise RuntimeError("not an image")
+        if int(r.headers.get("Content-Length") or 0) > MAX_IMAGE_BYTES:
+            raise RuntimeError("larger than max-filesize")
+        path = dest_stem.parent / f"{dest_stem.name}.{MEDIA_EXT.get(ctype, 'jpg')}"
+        total = 0
+        with open(path, "wb") as f:
+            while chunk := r.read(256 * 1024):
+                total += len(chunk)
+                if total > MAX_IMAGE_BYTES:
+                    f.close()
+                    path.unlink(missing_ok=True)
+                    raise RuntimeError("larger than max-filesize")
+                f.write(chunk)
     return path
 
 
@@ -240,7 +263,10 @@ def fetch_with_ytdlp(job_dir: Path, url: str, mode: str, compat: bool, hook):
 
 def fetch_with_gallerydl(job_dir: Path, url: str):
     """بديل للصور (تيك توك صور، إكس، بنترست، ريديت...)."""
-    from gallery_dl import config, job as gjob
+    from gallery_dl import config, extractor, job as gjob
+    ex = extractor.find(url)
+    if not ex or ex.category not in GALLERY_ALLOWED:
+        return []   # نسمح فقط بمنصات معروفة (بدون روابط مباشرة أو مستخرج عام)
     gdir = job_dir / "g"
     with gallery_lock:
         config.clear()
