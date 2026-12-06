@@ -103,6 +103,9 @@ def ydl_options(job_dir: Path, mode: str, hook, compat: bool = False) -> dict:
         opts["ffmpeg_location"] = FFMPEG_DIR
     if COOKIES and Path(COOKIES).exists():
         opts["cookiefile"] = COOKIES
+    # يوتيوب يحجب السيرفرات أحياناً؛ نجرب أكثر من نوع مشغّل (قابل للتعديل من YT_CLIENTS)
+    clients = os.environ.get("YT_CLIENTS", "default,tv_simply,web_safari,mweb,android_vr")
+    opts["extractor_args"] = {"youtube": {"player_client": clients.split(",")}}
 
     if mode == "audio":
         opts["format"] = "bestaudio/best"
