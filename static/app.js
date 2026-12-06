@@ -110,6 +110,7 @@ async function start(text) {
   clearTimeout(pollTimer);
   readyFiles = null;
   current = null;
+  stopPlayers();
   renderStage({ stage: "analyzing" });
   show(ui.statusCard);
   try {
@@ -156,6 +157,38 @@ function renderStage(job) {
   ui.barFill.style.width = p != null ? `${p}%` : "";
 }
 
+function stopPlayers() {
+  for (const el of [$("player"), $("audioPlayer"), ...document.querySelectorAll(".gallery video")]) {
+    el.pause(); el.removeAttribute("src"); el.load();
+  }
+}
+
+/* المعاينة: المقطع نفسه يشتغل داخل الموقع بدل الصورة */
+function setupPreview(job) {
+  const box = $("thumbBox"), player = $("player"), audio = $("audioPlayer");
+  const items = job.items || [];
+  const it = items[0] || {};
+  box.classList.remove("playing", "audio");
+  player.hidden = audio.hidden = true;
+  if (items.length !== 1 || it.kind === "image") return;
+  box.hidden = false;
+  if (it.kind === "audio") {
+    box.classList.add("audio");
+    audio.src = fileUrl(job, 0, true);
+    audio.hidden = false;
+    $("thumbBox").querySelector("#thumb").hidden = !job.thumbnail;
+    return;
+  }
+  const w = it.width || job.width, h = it.height || job.height;
+  box.style.setProperty("--ar", w && h ? `${w} / ${h}` : "16 / 9");
+  // المقاطع العمودية ما تاخذ عرض الشاشة كامل عشان ما تطلع طويلة مرة
+  box.style.maxWidth = w && h && h > w ? `calc(70vh * ${w} / ${h})` : "";
+  box.classList.add("playing");
+  if (job.thumbnail) player.poster = job.thumbnail; else player.removeAttribute("poster");
+  player.src = fileUrl(job, 0, true);
+  player.hidden = false;
+}
+
 const fileUrl = (job, i, inline) => `/api/file/${job.id}/${i}${inline ? "?inline=1" : ""}`;
 
 function renderGallery(job) {
@@ -171,12 +204,10 @@ function renderGallery(job) {
     const fig = document.createElement("figure");
     const media = document.createElement(it.kind === "video" ? "video" : "img");
     media.src = fileUrl(job, i, true);
-    if (it.kind === "video") { media.muted = true; media.playsInline = true; media.preload = "metadata"; }
+    if (it.kind === "video") { media.controls = true; media.playsInline = true; media.preload = "metadata"; }
     else { media.loading = "lazy"; media.alt = ""; }
     fig.appendChild(media);
-    if (it.kind === "video") {
-      const k = document.createElement("span"); k.className = "kind"; k.textContent = "▶ فيديو"; fig.appendChild(k);
-    }
+    if (it.kind === "video") fig.classList.add("vid");
     const cap = document.createElement("figcaption");
     const q = document.createElement("span"); q.textContent = it.quality || "";
     const sz = document.createElement("span"); sz.textContent = fmtSize(it.size);
@@ -192,6 +223,7 @@ function done(job) {
   const multi = items.length > 1;
   $("thumb").src = job.thumbnail || "";
   renderGallery(job);
+  setupPreview(job);
   $("dur").hidden = !job.duration;
   $("dur").textContent = fmtDur(job.duration);
   $("platform").textContent = job.platform || "";
@@ -280,6 +312,7 @@ function fail(msg) {
 }
 
 $("again").addEventListener("click", () => {
+  stopPlayers();
   ui.url.value = ""; syncInput(); show(null); ui.url.focus();
 });
 $("retry").addEventListener("click", () => lastUrl ? start(lastUrl) : show(null));
