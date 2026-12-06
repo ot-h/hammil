@@ -236,8 +236,8 @@ def ffmpeg_bin() -> str:
 def probe_video(path: Path) -> tuple[str | None, str | None]:
     """يقرأ ترميز الفيديو الفعلي ووسمه (مثل hvc1/hev1) من الملف نفسه."""
     import subprocess
-    r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-i", str(path)],
-                       capture_output=True, text=True, errors="ignore")
+    r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-protocol_whitelist", "file", "-i", str(path)],
+                       capture_output=True, text=True, errors="ignore", timeout=30)
     m = re.search(r"Video: (\w+)[^\n]*?\((\w{4}) / 0x", r.stderr) or re.search(r"Video: (\w+)", r.stderr)
     if not m:
         return None, None
@@ -252,7 +252,7 @@ def retag_hvc1(path: Path) -> Path:
     """H.265 بوسم hev1 ما يشتغل في الآيفون؛ نغيّر الوسم لـ hvc1 بدون إعادة ترميز (ثواني)."""
     import subprocess
     out = path.with_name(path.stem + " (iPhone).mp4")
-    r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-y", "-i", str(path), "-c", "copy",
+    r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-y", "-protocol_whitelist", "file", "-i", str(path), "-c", "copy",
                         "-tag:v", "hvc1", "-movflags", "+faststart", str(out)],
                        capture_output=True, text=True, errors="ignore", timeout=600)
     if r.returncode != 0 or not out.exists():
@@ -268,11 +268,13 @@ def to_h264(path: Path) -> Path:
     """يحوّل المقطع إلى H.264/AAC عشان يشتغل وينحفظ في الآيفون."""
     import subprocess
     out = path.with_name(path.stem + " (iPhone).mp4")
-    cmd = [ffmpeg_bin(), "-hide_banner", "-y", "-i", str(path),
+    cmd = [ffmpeg_bin(), "-hide_banner", "-y", "-protocol_whitelist", "file", "-i", str(path),
+           "-t", str(MAX_DURATION), "-fs", str(MAX_BYTES),
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=3600)
-    if r.returncode != 0 or not out.exists():
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=1800)
+    if r.returncode != 0 or not out.exists() or out.stat().st_size >= MAX_BYTES:
+        out.unlink(missing_ok=True)
         raise RuntimeError("convert failed: " + r.stderr[-300:])
     path.unlink(missing_ok=True)
     return out
@@ -399,8 +401,9 @@ def _run_job(job_id: str, url: str, mode: str, compat: bool = False):
             return
 
         if compat and mode != "audio":
+            converted = 0
             for it in items:
-                if it["kind"] != "video":
+                if it["kind"] != "video" or converted >= 3:
                     continue
                 p = Path(it["path"])
                 codec, tag = probe_video(p)
@@ -412,6 +415,7 @@ def _run_job(job_id: str, url: str, mode: str, compat: bool = False):
                         print(f"[job {job_id}] retag -> {e}", flush=True)
                 elif codec and codec not in IPHONE_OK:
                     update(job_id, stage="converting", progress=None)
+                    converted += 1
                     try:
                         it["path"] = str(to_h264(p))
                         it["vcodec"] = "H.264"
