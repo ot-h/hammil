@@ -212,6 +212,7 @@ def run_job(job_id: str, url: str, mode: str, compat: bool = False):
                 ext=path.suffix.lstrip("."),
             )
         except Exception as e:  # noqa: BLE001
+            print(f"[job {job_id}] {url} -> {e}", flush=True)
             update(job_id, stage="error", error=friendly_error(str(e)))
 
 
@@ -249,6 +250,23 @@ def cleanup_loop():
 
 
 threading.Thread(target=cleanup_loop, daemon=True).start()
+
+
+def keep_awake_loop():
+    """Render المجاني ينيّم الموقع بعد 15 دقيقة بدون زيارات، فنزوره بأنفسنا كل 10 دقائق."""
+    import urllib.request
+    base = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("KEEP_AWAKE_URL")
+    if not base:
+        return
+    while True:
+        time.sleep(600)
+        try:
+            urllib.request.urlopen(f"{base}/api/health", timeout=30).read()
+        except Exception as e:  # noqa: BLE001
+            print(f"[keep-awake] {e}", flush=True)
+
+
+threading.Thread(target=keep_awake_loop, daemon=True).start()
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+")
 
