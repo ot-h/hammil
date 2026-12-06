@@ -167,6 +167,8 @@ def run_job(job_id: str, url: str, mode: str, compat: bool = False):
                 update(job_id, stage="merging")
             return
         if status == "downloading":
+            if (d.get("downloaded_bytes") or 0) > MAX_BYTES:
+                raise RuntimeError("larger than max-filesize")
             total = d.get("total_bytes") or d.get("total_bytes_estimate")
             done = d.get("downloaded_bytes") or 0
             pct = round(done / total * 100, 1) if total else None
@@ -278,9 +280,13 @@ hits: dict[str, deque] = defaultdict(deque)
 
 
 def rate_limit(request: Request):
-    ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-          or (request.client.host if request.client else "?"))
+    # Render يضيف عنوان الجهاز الحقيقي في آخر X-Forwarded-For، فنأخذ آخر قيمة (ما تنزوّر)
+    fwd = [x.strip() for x in request.headers.get("x-forwarded-for", "").split(",") if x.strip()]
+    ip = fwd[-1] if fwd else (request.client.host if request.client else "?")
     now = time.time()
+    if len(hits) > 5000:
+        for k in [k for k, v in hits.items() if not v or v[-1] < now - 600]:
+            hits.pop(k, None)
     q = hits[ip]
     while q and q[0] < now - 600:
         q.popleft()
