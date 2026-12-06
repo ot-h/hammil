@@ -79,7 +79,6 @@ def ydl_options(job_dir: Path, mode: str, hook, compat: bool = False) -> dict:
     opts = {
         "outtmpl": str(job_dir / "%(title).80B [%(id)s].%(ext)s"),
         "noplaylist": True,
-        "playlist_items": "1",
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
@@ -159,6 +158,108 @@ def update(job_id: str, **kw):
         jobs[job_id].update(kw)
 
 
+MEDIA_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+             "image/heic": "heic", "image/gif": "gif"}
+POST_EXTRACTORS = ("instagram", "tiktok", "twitter", "threads", "facebook",
+                   "reddit", "pinterest", "snapchat", "tumblr", "bluesky", "vk")
+MAX_ITEMS = 20
+gallery_lock = threading.Lock()
+
+
+def list_files(d: Path) -> set[Path]:
+    return {p for p in d.rglob("*") if p.is_file()
+            and not p.name.endswith((".part", ".ytdl", ".json", ".temp"))}
+
+
+def image_size(path: Path):
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return im.size
+    except Exception:  # noqa: BLE001
+        return (None, None)
+
+
+def fetch_image(url: str, dest_stem: Path) -> Path:
+    check_public_host(url)
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        ctype = (r.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+        data = r.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise RuntimeError("larger than max-filesize")
+    path = dest_stem.parent / f"{dest_stem.name}.{MEDIA_EXT.get(ctype, 'jpg')}"
+    path.write_bytes(data)
+    return path
+
+
+def item_from_video(path: Path, info: dict, mode: str) -> dict:
+    return {"path": str(path), "kind": "audio" if mode == "audio" else "video",
+            "width": info.get("width"), "height": info.get("height"),
+            "fps": info.get("fps"), "vcodec": codec_label(info.get("vcodec")),
+            "quality": quality_label(info, mode), "duration": info.get("duration")}
+
+
+def item_from_image(path: Path) -> dict:
+    w, h = image_size(path)
+    return {"path": str(path), "kind": "image", "width": w, "height": h,
+            "quality": f"{w}×{h}" if w else "الأصلية"}
+
+
+def fetch_with_ytdlp(job_dir: Path, url: str, mode: str, compat: bool, hook):
+    """يرجّع (عناصر، معلومات). المنشور اللي فيه أكثر من صورة/مقطع ينزل كامل."""
+    opts = ydl_options(job_dir, mode, hook, compat)
+    opts["ignore_no_formats_error"] = True        # منشورات الصور ما فيها صيغ فيديو
+    opts["playlist_items"] = f"1-{MAX_ITEMS}"
+    items = []
+    with YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        if info.get("_type") == "playlist":
+            entries = [e for e in (info.get("entries") or []) if e]
+            key = (info.get("extractor_key") or "").lower()
+            if not any(k in key for k in POST_EXTRACTORS):
+                entries = entries[:1]   # قائمة تشغيل كاملة: نكتفي بأول مقطع
+        else:
+            entries = [info]
+        for i, e in enumerate(entries, 1):
+            has_media = bool(e.get("requested_formats") or e.get("requested_downloads")
+                             or e.get("formats") or e.get("url"))
+            if has_media:
+                before = list_files(job_dir)
+                r = ydl.process_ie_result(e, download=True)
+                new = sorted(list_files(job_dir) - before, key=lambda p: p.stat().st_size)
+                if new:
+                    items.append(item_from_video(new[-1], r or e, mode))
+            elif mode != "audio" and e.get("thumbnail"):
+                title = re.sub(r'[\\/:*?"<>|.]', " ", (e.get("title") or "image"))[:60].strip()
+                p = fetch_image(e["thumbnail"], job_dir / f"{title} {i:02d}")
+                items.append(item_from_image(p))
+    return items, info
+
+
+def fetch_with_gallerydl(job_dir: Path, url: str):
+    """بديل للصور (تيك توك صور، إكس، بنترست، ريديت...)."""
+    from gallery_dl import config, job as gjob
+    gdir = job_dir / "g"
+    with gallery_lock:
+        config.clear()
+        config.set(("extractor",), "base-directory", str(gdir))
+        config.set(("extractor",), "directory", [])
+        config.set(("extractor",), "image-range", f"1-{MAX_ITEMS}")
+        config.set(("downloader",), "filesize-max", f"{MAX_BYTES // (1024 * 1024)}M")
+        if COOKIES and Path(COOKIES).exists():
+            config.set(("extractor",), "cookies", COOKIES)
+        gjob.DownloadJob(url).run()
+    items = []
+    for p in sorted(list_files(gdir)):
+        if p.suffix.lower() in (".mp4", ".mov", ".webm", ".m4v"):
+            items.append({"path": str(p), "kind": "video", "quality": "الأصلية"})
+        else:
+            items.append(item_from_image(p))
+    return items
+
+
 def run_job(job_id: str, url: str, mode: str, compat: bool = False):
     job_dir = WORK / job_id
     job_dir.mkdir(exist_ok=True)
@@ -184,39 +285,63 @@ def run_job(job_id: str, url: str, mode: str, compat: bool = False):
     update(job_id, stage="queued")
     with slots:
         update(job_id, stage="analyzing")
+        info, err = {}, None
         try:
-            with YoutubeDL(ydl_options(job_dir, mode, hook, compat)) as ydl:
-                info = ydl.extract_info(url, download=True)
-                if info.get("_type") == "playlist" and info.get("entries"):
-                    info = next(e for e in info["entries"] if e)
-                files = [p for p in job_dir.iterdir()
-                         if p.is_file() and not p.name.endswith((".part", ".ytdl"))]
-                if not files:
-                    raise RuntimeError("ما لقيت ملف بعد التحميل")
-                path = max(files, key=lambda p: p.stat().st_size)
-
-            update(
-                job_id,
-                stage="done",
-                progress=100,
-                file=str(path),
-                filename=path.name,
-                size=path.stat().st_size,
-                title=info.get("title") or info.get("description") or "مقطع",
-                thumbnail=info.get("thumbnail"),
-                duration=info.get("duration"),
-                uploader=info.get("uploader") or info.get("channel"),
-                platform=platform_name(info.get("extractor_key") or info.get("extractor")),
-                width=info.get("width"),
-                height=info.get("height"),
-                fps=info.get("fps"),
-                vcodec=codec_label(info.get("vcodec")),
-                quality=quality_label(info, mode),
-                ext=path.suffix.lstrip("."),
-            )
+            items, info = fetch_with_ytdlp(job_dir, url, mode, compat, hook)
         except Exception as e:  # noqa: BLE001
-            print(f"[job {job_id}] {url} -> {e}", flush=True)
-            update(job_id, stage="error", error=friendly_error(str(e)))
+            items, err = [], e
+        if not items and mode != "audio":
+            try:
+                update(job_id, stage="downloading", progress=None, part="image")
+                items = fetch_with_gallerydl(job_dir, url)
+            except Exception as e:  # noqa: BLE001
+                print(f"[job {job_id}] gallery-dl -> {e}", flush=True)
+        if not items:
+            msg = str(err) if err else "no media found"
+            print(f"[job {job_id}] {url} -> {msg}", flush=True)
+            update(job_id, stage="error", error=friendly_error(msg))
+            return
+
+        public_items = []
+        for it in items:
+            p = Path(it["path"])
+            public_items.append({k: v for k, v in it.items() if k != "path"} |
+                                {"filename": p.name, "size": p.stat().st_size,
+                                 "ext": p.suffix.lstrip(".")})
+        first = items[0]
+        n_img = sum(1 for it in items if it["kind"] == "image")
+        n_vid = len(items) - n_img
+        if len(items) > 1:
+            parts = [f"{n_vid} مقاطع" if n_vid > 1 else ("مقطع" if n_vid else ""),
+                     f"{n_img} صور" if n_img > 1 else ("صورة" if n_img else "")]
+            summary = " + ".join(x for x in parts if x)
+        else:
+            summary = first["quality"]
+        update(
+            job_id,
+            stage="done",
+            progress=100,
+            files=[it["path"] for it in items],
+            items=public_items,
+            count=len(items),
+            file=first["path"],
+            filename=public_items[0]["filename"],
+            size=sum(it["size"] for it in public_items),
+            title=re.sub(r"^(Video|Post) by ", "منشور ", info.get("title") or "")
+                  or info.get("description") or "منشور",
+            thumbnail=info.get("thumbnail") or next(
+                (e.get("thumbnail") for e in (info.get("entries") or []) if e), None),
+            duration=first.get("duration"),
+            uploader=info.get("uploader") or info.get("channel"),
+            platform=platform_name(info.get("extractor_key") or info.get("extractor")
+                                   or url.split("/")[2]),
+            width=first.get("width"),
+            height=first.get("height"),
+            fps=first.get("fps"),
+            vcodec=first.get("vcodec"),
+            quality=summary,
+            ext=public_items[0]["ext"],
+        )
 
 
 def friendly_error(msg: str) -> str:
@@ -231,8 +356,8 @@ def friendly_error(msg: str) -> str:
         return "المقطع أكبر من الحد المسموح (2 جيجا)."
     if "is live" in m or "does not pass filter" in m:
         return "ما نقدر نحمّل بث مباشر أو مقطع أطول من 3 ساعات."
-    if "no video" in m:
-        return "ما فيه فيديو في هذا الرابط (يمكن صورة فقط)."
+    if "no video" in m or "no media" in m:
+        return "ما لقيت فيديو ولا صور في هذا الرابط. يمكن المنشور خاص أو يحتاج تسجيل دخول."
     return "صار خطأ أثناء التحميل. جرّب مرة ثانية بعد شوي."
 
 
@@ -326,7 +451,7 @@ class JobIn(BaseModel):
 
 
 def public(job: dict) -> dict:
-    return {k: v for k, v in job.items() if k not in ("file", "created", "url")}
+    return {k: v for k, v in job.items() if k not in ("file", "files", "created", "url")}
 
 
 @app.post("/api/jobs")
@@ -350,27 +475,35 @@ def job_status(job_id: str):
     return public(job)
 
 
-def send_file(path: str, filename: str) -> FileResponse:
-    ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "", filename).strip() or "video.mp4"
-    media = "audio/mpeg" if filename.endswith(".mp3") else "video/mp4"
+MIME = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "video/mp4", ".webm": "video/webm",
+        ".mov": "video/quicktime", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+        ".webp": "image/webp", ".heic": "image/heic", ".gif": "image/gif", ".zip": "application/zip"}
+
+
+def send_file(path: str, filename: str, inline: bool = False) -> FileResponse:
+    ext = Path(filename).suffix.lower()
+    ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "", filename).strip() or f"file{ext}"
+    disp = "inline" if inline else "attachment"
     return FileResponse(
         path,
-        media_type=media,
+        media_type=MIME.get(ext, "application/octet-stream"),
         headers={"Content-Disposition":
-                 f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"},
+                 f"{disp}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"},
     )
 
 
 @app.get("/api/file/{job_id}")
-def job_file(job_id: str):
+@app.get("/api/file/{job_id}/{index}")
+def job_file(job_id: str, index: int = 0, inline: bool = False):
     job = jobs.get(job_id)
-    if not job or job.get("stage") != "done":
+    if not job or job.get("stage") != "done" or not 0 <= index < len(job["files"]):
         raise HTTPException(404, "الملف غير جاهز أو انتهت صلاحيته")
-    return send_file(job["file"], job["filename"])
+    return send_file(job["files"][index], job["items"][index]["filename"], inline)
 
 
 @app.get("/api/download")
-def direct_download(request: Request, url: str = Query(...), mode: str = "video", compat: bool = True):
+def direct_download(request: Request, url: str = Query(...), mode: str = "video",
+                    compat: bool = True, zip: bool = False):
     """للاختصار في الآيفون: يستقبل الرابط ويرجّع الملف مباشرة."""
     rate_limit(request)
     url = extract_url(url)
@@ -383,7 +516,17 @@ def direct_download(request: Request, url: str = Query(...), mode: str = "video"
     job = jobs[job_id]
     if job["stage"] != "done":
         return JSONResponse({"error": job.get("error")}, status_code=422)
+    if zip:
+        import zipfile
+        zpath = WORK / job_id / "hammil.zip"
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_STORED) as z:
+            for f, it in zip_(job["files"], job["items"]):
+                z.write(f, it["filename"])
+        return send_file(str(zpath), "hammil.zip")
     return send_file(job["file"], job["filename"])
+
+
+zip_ = zip  # الاسم zip مستخدم كباراميتر فوق
 
 
 @app.get("/api/health")

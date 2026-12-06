@@ -11,7 +11,7 @@ const ui = {
 
 let mode = localStorage.getItem("mode") || "video";
 let current = null;      // آخر طلب مكتمل
-let readyFile = null;    // ملف جاهز للمشاركة (آيفون)
+let readyFiles = null;   // ملفات جاهزة للمشاركة (آيفون)
 let pollTimer = null;
 let lastUrl = "";
 
@@ -54,8 +54,25 @@ setMode(mode);
 function syncInput() {
   const has = ui.url.value.trim().length > 0;
   ui.clear.hidden = !has;
+  $("paste").hidden = has;
   ui.goLabel.textContent = has ? "حمّل الآن" : "الصق وحمّل";
 }
+
+/* زر اللصق: ضغطة وحدة تلصق الرابط المنسوخ وتبدأ التحميل */
+async function pasteAndGo() {
+  let text = "";
+  try { text = await navigator.clipboard.readText(); } catch { /* المتصفح رفض */ }
+  const url = findUrl(text);
+  if (!url) {
+    ui.url.focus();
+    ui.url.placeholder = text ? "المنسوخ مو رابط، انسخ رابط المقطع" : "انسخ الرابط أولاً، أو الصقه هنا";
+    return;
+  }
+  ui.url.value = url;
+  syncInput();
+  start(url);
+}
+$("paste").addEventListener("click", pasteAndGo);
 ui.url.addEventListener("input", syncInput);
 ui.url.addEventListener("paste", () => setTimeout(() => {
   if (findUrl(ui.url.value)) start(ui.url.value);   // اللصق يبدأ التحميل مباشرة
@@ -91,7 +108,7 @@ async function start(text) {
   if (!url) return;
   lastUrl = url;
   clearTimeout(pollTimer);
-  readyFile = null;
+  readyFiles = null;
   current = null;
   renderStage({ stage: "analyzing" });
   show(ui.statusCard);
@@ -128,7 +145,7 @@ function renderStage(job) {
   ui.stageText.textContent = title;
   let subText = sub;
   if (job.stage === "downloading") {
-    const part = job.part === "audio" ? "الصوت" : "الفيديو";
+    const part = { audio: "الصوت", image: "الصور" }[job.part] || "الفيديو";
     const speed = job.speed ? ` · ${fmtSize(job.speed)}/ث` : "";
     subText = `${part}${speed}`;
   }
@@ -139,58 +156,105 @@ function renderStage(job) {
   ui.barFill.style.width = p != null ? `${p}%` : "";
 }
 
+const fileUrl = (job, i, inline) => `/api/file/${job.id}/${i}${inline ? "?inline=1" : ""}`;
+
+function renderGallery(job) {
+  const g = $("gallery");
+  const items = job.items || [];
+  const showGallery = items.length > 1 || items.some((it) => it.kind === "image");
+  g.hidden = !showGallery;
+  $("thumbBox").hidden = showGallery || !job.thumbnail;
+  g.className = "gallery" + (items.length === 1 ? " one" : items.length === 2 ? " two" : "");
+  g.innerHTML = "";
+  if (!showGallery) return;
+  items.forEach((it, i) => {
+    const fig = document.createElement("figure");
+    const media = document.createElement(it.kind === "video" ? "video" : "img");
+    media.src = fileUrl(job, i, true);
+    if (it.kind === "video") { media.muted = true; media.playsInline = true; media.preload = "metadata"; }
+    else { media.loading = "lazy"; media.alt = ""; }
+    fig.appendChild(media);
+    if (it.kind === "video") {
+      const k = document.createElement("span"); k.className = "kind"; k.textContent = "▶ فيديو"; fig.appendChild(k);
+    }
+    const cap = document.createElement("figcaption");
+    const q = document.createElement("span"); q.textContent = it.quality || "";
+    const sz = document.createElement("span"); sz.textContent = fmtSize(it.size);
+    cap.append(q, sz);
+    fig.appendChild(cap);
+    g.appendChild(fig);
+  });
+}
+
 function done(job) {
   current = job;
+  const items = job.items || [];
+  const multi = items.length > 1;
   $("thumb").src = job.thumbnail || "";
-  $("thumbBox").hidden = !job.thumbnail;
+  renderGallery(job);
   $("dur").hidden = !job.duration;
   $("dur").textContent = fmtDur(job.duration);
   $("platform").textContent = job.platform || "";
-  $("title").textContent = job.title || "مقطع";
+  $("title").textContent = job.title || "منشور";
   $("quality").textContent = job.quality || "—";
   $("size").textContent = fmtSize(job.size);
 
   const isAudio = job.mode === "audio";
-  $("resStat").hidden = isAudio || !job.width;
-  $("res").textContent = job.width ? `${job.width}×${job.height}` : "";
-  $("fpsStat").hidden = isAudio || !job.fps;
+  // للمنشورات المتعددة نعرض أعلى دقة بين العناصر
+  const best = items.reduce((b, it) => ((it.width || 0) * (it.height || 0) > (b.width || 0) * (b.height || 0) ? it : b), {});
+  const w = multi ? best.width : job.width, h = multi ? best.height : job.height;
+  $("resStat").hidden = isAudio || !w;
+  $("resStat").querySelector("small").textContent = multi ? "أعلى دقة" : "الأبعاد";
+  $("res").textContent = w ? `${w}×${h}` : "";
+  $("fpsStat").hidden = isAudio || multi || !job.fps;
   $("fps").textContent = job.fps ? `${Math.round(job.fps)} fps` : "";
-  $("codecStat").hidden = isAudio || !job.vcodec;
+  $("codecStat").hidden = isAudio || multi || !job.vcodec;
   $("codec").textContent = job.vcodec || "";
 
   show(ui.resultCard);
   if (isIOS) prepareShare(job);
   else {
-    ui.saveLabel.textContent = "حفظ مرة ثانية";
-    ui.saveHint.textContent = "بدأ الحفظ تلقائياً — تلقاه في التنزيلات/المعرض";
-    downloadDirect(job);
+    ui.saveLabel.textContent = multi ? `حفظ الكل مرة ثانية (${items.length})` : "حفظ مرة ثانية";
+    ui.saveHint.textContent = multi
+      ? "بدأ حفظ الكل تلقائياً — لو المتصفح سألك «تنزيل ملفات متعددة» اختر سماح"
+      : "بدأ الحفظ تلقائياً — تلقاه في التنزيلات/المعرض";
+    downloadAll(job);
   }
 }
 
-function downloadDirect(job) {
-  const a = document.createElement("a");
-  a.href = `/api/file/${job.id}`;
-  a.download = job.filename || "";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+async function downloadAll(job) {
+  const n = (job.items || []).length || 1;
+  for (let i = 0; i < n; i++) {
+    const a = document.createElement("a");
+    a.href = fileUrl(job, i);
+    a.download = job.items?.[i]?.filename || "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (i < n - 1) await new Promise((r) => setTimeout(r, 400));
+  }
 }
 
-/* آيفون: نجهّز الملف ثم ضغطة وحدة تفتح "حفظ الفيديو" */
+/* آيفون: نجهّز الملفات ثم ضغطة وحدة تفتح "حفظ" لكل الصور/المقاطع */
 async function prepareShare(job) {
+  const items = job.items || [];
   ui.save.disabled = true;
   ui.saveLabel.textContent = "جاري التجهيز…";
   ui.saveHint.textContent = "";
   try {
-    const r = await fetch(`/api/file/${job.id}`);
-    const blob = await r.blob();
-    const type = job.ext === "mp3" ? "audio/mpeg" : "video/mp4";
-    const file = new File([blob], job.filename || `video.${job.ext || "mp4"}`, { type });
+    const files = await Promise.all(items.map(async (it, i) => {
+      const blob = await (await fetch(fileUrl(job, i))).blob();
+      return new File([blob], it.filename, { type: blob.type || "application/octet-stream" });
+    }));
     if (current !== job) return;
-    if (navigator.canShare?.({ files: [file] })) {
-      readyFile = file;
-      ui.saveLabel.textContent = job.mode === "audio" ? "حفظ الصوت" : "حفظ في الصور";
-      ui.saveHint.textContent = "اختر «حفظ الفيديو» من القائمة";
+    if (navigator.canShare?.({ files })) {
+      readyFiles = files;
+      const imgs = items.filter((it) => it.kind === "image").length;
+      ui.saveLabel.textContent = job.mode === "audio" ? "حفظ الصوت"
+        : items.length > 1 ? `حفظ الكل في الصور (${items.length})` : "حفظ في الصور";
+      ui.saveHint.textContent = job.mode === "audio" ? ""
+        : imgs && imgs === items.length ? `اختر «حفظ ${imgs > 1 ? imgs + " صور" : "الصورة"}» من القائمة`
+        : "اختر «حفظ» من القائمة";
     } else {
       ui.saveLabel.textContent = "حفظ في الملفات";
     }
@@ -202,11 +266,11 @@ async function prepareShare(job) {
 
 ui.save.addEventListener("click", async () => {
   if (!current) return;
-  if (readyFile) {
-    try { await navigator.share({ files: [readyFile] }); return; }
+  if (readyFiles) {
+    try { await navigator.share({ files: readyFiles }); return; }
     catch (e) { if (e.name === "AbortError") return; }
   }
-  downloadDirect(current);
+  downloadAll(current);
 });
 
 function fail(msg) {

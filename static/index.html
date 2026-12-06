@@ -26,7 +26,7 @@
         <img src="/icons/icon.svg" alt="" width="36" height="36">
         <div>
           <h1>حمّل</h1>
-          <p>أي مقطع، بأعلى جودة متاحة</p>
+          <p>مقاطع وصور، بأعلى جودة متاحة</p>
         </div>
       </div>
     </header>
@@ -35,7 +35,11 @@
     <section class="card" id="inputCard">
       <form id="form" autocomplete="off">
         <label class="field">
-          <input id="url" type="url" inputmode="url" placeholder="الصق رابط المقطع هنا" dir="ltr" aria-label="رابط المقطع">
+          <input id="url" type="url" inputmode="url" placeholder="رابط المقطع أو المنشور" dir="ltr" aria-label="رابط المقطع">
+          <button type="button" class="paste" id="paste" aria-label="لصق الرابط">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></svg>
+            لصق
+          </button>
           <button type="button" class="clear" id="clear" aria-label="مسح" hidden>✕</button>
         </label>
 
@@ -70,6 +74,7 @@
         <img id="thumb" alt="" referrerpolicy="no-referrer">
         <span class="dur" id="dur" hidden></span>
       </div>
+      <div class="gallery" id="gallery" hidden></div>
       <div class="meta">
         <span class="platform" id="platform"></span>
         <h2 id="title"></h2>
@@ -88,7 +93,7 @@
         <span id="saveLabel">حفظ في الجهاز</span>
       </button>
       <p class="hint" id="saveHint"></p>
-      <button class="ghost" id="again">تحميل مقطع ثاني</button>
+      <button class="ghost" id="again">تحميل رابط ثاني</button>
     </section>
 
     <!-- خطأ -->
@@ -124,7 +129,7 @@
               <li>إجراء <b>حفظ إلى ألبوم الصور</b>.</li>
             </ol>
             بعدها: مشاركة ← <b>حمّل</b>، وينحفظ المقطع في الصور مباشرة.</li>
-          <li>أو: انسخ الرابط ← افتح التطبيق ← اضغط <b>الصق وحمّل</b>.</li>
+          <li>أو: انسخ الرابط ← افتح التطبيق ← اضغط زر <b>لصق</b>.</li>
         </ol>
       </div>
     </details>

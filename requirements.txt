@@ -2,3 +2,5 @@ yt-dlp[default,curl-cffi]
 fastapi
 uvicorn[standard]
 imageio-ffmpeg
+pillow
+gallery-dl

@@ -71,7 +71,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   color: var(--ink);
   font: inherit;
   font-size: 16px;
-  padding: 0 16px 0 44px;
+  padding: 0 16px 0 92px;
   outline: none;
   transition: border-color .15s;
 }
@@ -207,3 +207,36 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   display: block; margin-top: 4px; padding: 6px 10px; border-radius: 10px;
   background: var(--soft); color: var(--ink); font-size: 12px; word-break: break-all; user-select: all;
 }
+
+/* زر اللصق داخل الحقل */
+.paste {
+  position: absolute; left: 6px; top: 50%; transform: translateY(-50%);
+  height: 44px; padding: 0 14px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--line);
+  display: flex; align-items: center; gap: 6px;
+  font-weight: 700; font-size: 15px; color: var(--ink);
+}
+.paste:active { transform: translateY(-50%) scale(.96); }
+.paste svg { width: 18px; height: 18px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* معرض الصور/المقاطع للمنشورات المتعددة */
+.gallery {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  margin-bottom: 12px;
+}
+.gallery.one { grid-template-columns: 1fr; }
+.gallery.two { grid-template-columns: 1fr 1fr; }
+.gallery figure {
+  position: relative; margin: 0; border-radius: 12px; overflow: hidden;
+  background: var(--soft); aspect-ratio: 1;
+}
+.gallery.one figure { aspect-ratio: auto; max-height: 420px; }
+.gallery img, .gallery video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gallery.one img, .gallery.one video { object-fit: contain; max-height: 420px; }
+.gallery figcaption {
+  position: absolute; bottom: 4px; right: 4px; left: 4px;
+  display: flex; justify-content: space-between; gap: 4px;
+  font-size: 10px; direction: ltr; pointer-events: none;
+}
+.gallery figcaption span { background: rgb(0 0 0 / .65); color: #fff; padding: 1px 5px; border-radius: 6px; white-space: nowrap; font-size: 9.5px; }
+.gallery .kind { position: absolute; top: 6px; left: 6px; background: rgb(0 0 0 / .6); color: #fff; font-size: 11px; padding: 1px 7px; border-radius: 6px; }
