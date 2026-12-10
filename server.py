@@ -184,10 +184,21 @@ def list_files(d: Path) -> set[Path]:
             and not p.name.endswith((".part", ".ytdl", ".json", ".temp"))}
 
 
+SAFE_IMAGE_FORMATS = ["JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF", "AVIF", "HEIF"]
+
+
+def safe_open_image(path: Path):
+    """نفتح الصور بصيغ معروفة فقط، ونرفض الصور العملاقة (قنابل الضغط)."""
+    import warnings
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = 80_000_000
+    warnings.simplefilter("error", Image.DecompressionBombWarning)
+    return Image.open(path, formats=SAFE_IMAGE_FORMATS)
+
+
 def image_size(path: Path):
     try:
-        from PIL import Image
-        with Image.open(path) as im:
+        with safe_open_image(path) as im:
             return im.size
     except Exception:  # noqa: BLE001
         return (None, None)
@@ -288,7 +299,7 @@ def iphone_safe_image(path: Path) -> Path:
         return path
     from PIL import Image
     out = path.with_suffix(".jpg")
-    with Image.open(path) as im:
+    with safe_open_image(path) as im:
         im = im.convert("RGB")
         im.save(out, "JPEG", quality=95, subsampling=0)
     path.unlink(missing_ok=True)
