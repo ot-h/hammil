@@ -297,7 +297,6 @@ def iphone_safe_image(path: Path) -> Path:
     """صور WebP/AVIF وغيرها نحولها JPEG عشان تنحفظ في الصور بدون مشاكل."""
     if path.suffix.lower() in IPHONE_IMAGE_OK:
         return path
-    from PIL import Image
     out = path.with_suffix(".jpg")
     with safe_open_image(path) as im:
         im = im.convert("RGB")
