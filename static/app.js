@@ -219,7 +219,7 @@ function renderGallery(job) {
   });
 }
 
-function done(job) {
+function done(job, files = null) {
   current = job;
   const items = job.items || [];
   const multi = items.length > 1;
@@ -246,7 +246,10 @@ function done(job) {
   $("codec").textContent = job.vcodec || "";
 
   show(ui.resultCard);
-  if (isIOS) prepareShare(job);
+  if (isIOS) {
+    if (files) { resetSaveButton(); showShareReady(job, files); }
+    else prepareShare(job);
+  }
   else {
     resetSaveButton();
     downloadAll(job).then(() => {
@@ -291,20 +294,23 @@ async function prepareShare(job) {
       return new File([blob], `hammil-${i + 1}.${ext}`, { type: MIME[ext] || blob.type || "application/octet-stream" });
     }));
     if (current !== job) return;
-    if (navigator.canShare?.({ files })) {
-      readyFiles = files;
-      const imgs = items.filter((it) => it.kind === "image").length;
-      ui.saveLabel.textContent = job.mode === "audio" ? "حفظ الصوت"
-        : items.length > 1 ? `حفظ الكل في الصور (${items.length})` : "حفظ في الصور";
-      ui.saveHint.textContent = job.mode === "audio" ? ""
-        : imgs && imgs === items.length ? `اختر «حفظ ${imgs > 1 ? imgs + " صور" : "الصورة"}» من القائمة`
-        : "اختر «حفظ» من القائمة";
-    } else {
-      ui.saveLabel.textContent = "حفظ في الملفات";
-    }
+    if (navigator.canShare?.({ files })) showShareReady(job, files);
+    else ui.saveLabel.textContent = "حفظ في الملفات";
   } catch {
     ui.saveLabel.textContent = "حفظ في الملفات";
   }
+  ui.save.disabled = false;
+}
+
+function showShareReady(job, files) {
+  const items = job.items || [];
+  readyFiles = files;
+  const imgs = items.filter((it) => it.kind === "image").length;
+  ui.saveLabel.textContent = job.mode === "audio" ? "حفظ الصوت"
+    : items.length > 1 ? `حفظ الكل في الصور (${items.length})` : "حفظ في الصور";
+  ui.saveHint.textContent = job.mode === "audio" ? ""
+    : imgs && imgs === items.length ? `اختر «حفظ ${imgs > 1 ? imgs + " صور" : "الصورة"}» من القائمة`
+    : "اختر «حفظ» من القائمة";
   ui.save.disabled = false;
 }
 
@@ -315,13 +321,13 @@ function resetSaveButton() {
   ui.save.classList.remove("saved");
   ui.saveHint.textContent = "";
 }
-function markSaved(goHomeAfter) {
+function markSaved(goHomeAfter, delay = 3000) {
   ui.save.classList.add("saved");
   ui.saveLabel.textContent = "تم الحفظ ✓";
   if (goHomeAfter) {
     ui.saveHint.textContent = "راجعين للصفحة الرئيسية…";
     clearTimeout(homeTimer);
-    homeTimer = setTimeout(goHome, 3000);
+    homeTimer = setTimeout(goHome, delay);
   }
 }
 function goHome() {
@@ -334,25 +340,40 @@ function goHome() {
   show(null);
 }
 
+/* الآيفون غالباً ما يبلّغ الموقع إن الحفظ تم (خلل معروف في Safari)، فنعرض «تم الحفظ»
+   أول ما تنفتح قائمة الحفظ، ولو المستخدم سكّرها بدون حفظ نرجّع المقطع زي ما كان. */
 ui.save.addEventListener("click", async () => {
   if (!current) return;
   if (ui.save.classList.contains("saved")) return goHome();
   if (readyFiles) {
+    const job = current, files = readyFiles;
+    // وقت إضافي لين يختار «حفظ الفيديو» من القائمة، عشان يشوف «تم الحفظ» بعد ما تتسكّر
+    markSaved(true, 7000);
     try {
-      await navigator.share({ files: readyFiles });
-      return markSaved(true);
+      await navigator.share({ files });
+      if (current === job) markSaved(true, 3000);   // لو الآيفون بلّغنا: نرجع بعد ٣ ثواني
     } catch (e) {
-      if (e.name === "AbortError") return;   // المستخدم سكّر القائمة
-      // الآيفون رفض الحفظ في الصور: نعطيه الحفظ في الملفات بدالها
-      readyFiles = null;
-      ui.saveLabel.textContent = "حفظ في الملفات";
-      ui.saveHint.textContent = "ما قدر الآيفون يحفظه في الصور — اضغط مرة ثانية لحفظه في الملفات";
-      return;
+      restoreAfterShare(job, files, e.name !== "AbortError");
     }
+    return;
   }
   await downloadAll(current);
   markSaved(true);
 });
+
+function restoreAfterShare(job, files, failed) {
+  clearTimeout(homeTimer);
+  if (current !== job) done(job, files);   // كنا رجعنا للرئيسية: نرجّع المقطع
+  resetSaveButton();
+  if (failed) {
+    // الآيفون رفض الحفظ في الصور: نعطيه الحفظ في الملفات بدالها
+    readyFiles = null;
+    ui.saveLabel.textContent = "حفظ في الملفات";
+    ui.saveHint.textContent = "ما قدر الآيفون يحفظه في الصور — اضغط مرة ثانية لحفظه في الملفات";
+  } else {
+    showShareReady(job, files);
+  }
+}
 
 function fail(msg) {
   clearTimeout(pollTimer);
