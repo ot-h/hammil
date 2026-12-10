@@ -111,6 +111,7 @@ async function start(text) {
   clearTimeout(pollTimer);
   readyFiles = null;
   current = null;
+  clearTimeout(homeTimer);
   stopPlayers();
   renderStage({ stage: "analyzing" });
   show(ui.statusCard);
@@ -247,11 +248,14 @@ function done(job) {
   show(ui.resultCard);
   if (isIOS) prepareShare(job);
   else {
-    ui.saveLabel.textContent = multi ? `حفظ الكل مرة ثانية (${items.length})` : "حفظ مرة ثانية";
-    ui.saveHint.textContent = multi
-      ? "بدأ حفظ الكل تلقائياً — لو المتصفح سألك «تنزيل ملفات متعددة» اختر سماح"
-      : "بدأ الحفظ تلقائياً — تلقاه في التنزيلات/المعرض";
-    downloadAll(job);
+    resetSaveButton();
+    downloadAll(job).then(() => {
+      if (current !== job) return;
+      markSaved(false);
+      ui.saveHint.textContent = multi
+        ? "انحفظ الكل في التنزيلات — لو المتصفح سألك «تنزيل ملفات متعددة» اختر سماح. اضغط الزر للرجوع"
+        : "انحفظ في التنزيلات/المعرض. اضغط الزر للرجوع للرئيسية";
+    });
   }
 }
 
@@ -269,15 +273,22 @@ async function downloadAll(job) {
 }
 
 /* آيفون: نجهّز الملفات ثم ضغطة وحدة تفتح "حفظ" لكل الصور/المقاطع */
+const MIME = { mp4: "video/mp4", mov: "video/quicktime", m4v: "video/mp4", mp3: "audio/mpeg", m4a: "audio/mp4",
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", gif: "image/gif", webp: "image/webp" };
+
 async function prepareShare(job) {
   const items = job.items || [];
+  resetSaveButton();
   ui.save.disabled = true;
   ui.saveLabel.textContent = "جاري التجهيز…";
-  ui.saveHint.textContent = "";
   try {
     const files = await Promise.all(items.map(async (it, i) => {
-      const blob = await (await fetch(fileUrl(job, i))).blob();
-      return new File([blob], it.filename, { type: blob.type || "application/octet-stream" });
+      const r = await fetch(fileUrl(job, i));
+      if (!r.ok) throw new Error("file " + r.status);
+      const blob = await r.blob();
+      const ext = (it.ext || it.filename.split(".").pop() || "").toLowerCase();
+      // اسم بسيط بدون إيموجي أو رموز، ونوع صريح حسب الامتداد — الآيفون يتلخبط من الأسماء الغريبة
+      return new File([blob], `hammil-${i + 1}.${ext}`, { type: MIME[ext] || blob.type || "application/octet-stream" });
     }));
     if (current !== job) return;
     if (navigator.canShare?.({ files })) {
@@ -297,13 +308,50 @@ async function prepareShare(job) {
   ui.save.disabled = false;
 }
 
+/* بعد الحفظ: «تم الحفظ ✓» ثم نرجع للصفحة الرئيسية */
+let homeTimer = null;
+function resetSaveButton() {
+  clearTimeout(homeTimer);
+  ui.save.classList.remove("saved");
+  ui.saveHint.textContent = "";
+}
+function markSaved(goHomeAfter) {
+  ui.save.classList.add("saved");
+  ui.saveLabel.textContent = "تم الحفظ ✓";
+  if (goHomeAfter) {
+    ui.saveHint.textContent = "راجعين للصفحة الرئيسية…";
+    clearTimeout(homeTimer);
+    homeTimer = setTimeout(goHome, 3000);
+  }
+}
+function goHome() {
+  clearTimeout(homeTimer);
+  stopPlayers();
+  current = null;
+  readyFiles = null;
+  ui.url.value = "";
+  syncInput();
+  show(null);
+}
+
 ui.save.addEventListener("click", async () => {
   if (!current) return;
+  if (ui.save.classList.contains("saved")) return goHome();
   if (readyFiles) {
-    try { await navigator.share({ files: readyFiles }); return; }
-    catch (e) { if (e.name === "AbortError") return; }
+    try {
+      await navigator.share({ files: readyFiles });
+      return markSaved(true);
+    } catch (e) {
+      if (e.name === "AbortError") return;   // المستخدم سكّر القائمة
+      // الآيفون رفض الحفظ في الصور: نعطيه الحفظ في الملفات بدالها
+      readyFiles = null;
+      ui.saveLabel.textContent = "حفظ في الملفات";
+      ui.saveHint.textContent = "ما قدر الآيفون يحفظه في الصور — اضغط مرة ثانية لحفظه في الملفات";
+      return;
+    }
   }
-  downloadAll(current);
+  await downloadAll(current);
+  markSaved(true);
 });
 
 function fail(msg) {
@@ -312,10 +360,7 @@ function fail(msg) {
   show(ui.errorCard);
 }
 
-$("again").addEventListener("click", () => {
-  stopPlayers();
-  ui.url.value = ""; syncInput(); show(null); ui.url.focus();
-});
+$("again").addEventListener("click", () => { goHome(); ui.url.focus(); });
 $("retry").addEventListener("click", () => lastUrl ? start(lastUrl) : show(null));
 
 /* ---------- المشاركة من التطبيقات (Share Target) أو ?url= ---------- */

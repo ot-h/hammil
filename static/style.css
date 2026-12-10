@@ -250,3 +250,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 #audioPlayer { width: 100%; margin-top: 8px; display: block; }
 .gallery video { cursor: pointer; }
 .gallery figure.vid figcaption { top: 4px; bottom: auto; }
+
+/* بعد الحفظ */
+.primary.saved { background: var(--ok); }
+.primary.saved svg { display: none; }

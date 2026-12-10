@@ -233,49 +233,64 @@ def ffmpeg_bin() -> str:
     return shutil.which("ffmpeg") or "ffmpeg"
 
 
-def probe_video(path: Path) -> tuple[str | None, str | None]:
-    """يقرأ ترميز الفيديو الفعلي ووسمه (مثل hvc1/hev1) من الملف نفسه."""
+def probe_streams(path: Path) -> dict:
+    """ترميز الفيديو ووسمه وترميز الصوت الفعلي من الملف."""
     import subprocess
     r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-protocol_whitelist", "file", "-i", str(path)],
                        capture_output=True, text=True, errors="ignore", timeout=30)
-    m = re.search(r"Video: (\w+)[^\n]*?\((\w{4}) / 0x", r.stderr) or re.search(r"Video: (\w+)", r.stderr)
-    if not m:
-        return None, None
-    return m.group(1).lower(), (m.group(2).lower() if m.lastindex and m.lastindex > 1 else None)
+    v = re.search(r"Video: (\w+)(?:[^\n]*?\((\w{4}) / 0x)?", r.stderr)
+    a = re.search(r"Audio: (\w+)", r.stderr)
+    return {"v": v.group(1).lower() if v else None,
+            "tag": (v.group(2) or "").lower() if v else "",
+            "a": a.group(1).lower() if a else None}
 
 
-def probe_vcodec(path: Path) -> str | None:
-    return probe_video(path)[0]
+IPHONE_OK = {"h264", "hevc"}
+IPHONE_AUDIO_OK = {"aac", "mp3", "alac", "ac3", "eac3"}
 
 
-def retag_hvc1(path: Path) -> Path:
-    """H.265 بوسم hev1 ما يشتغل في الآيفون؛ نغيّر الوسم لـ hvc1 بدون إعادة ترميز (ثواني)."""
+def iphone_safe_video(path: Path, info: dict) -> Path:
+    """يخلي المقطع ينحفظ في استوديو الآيفون: H.264/H.265(hvc1) + AAC داخل MP4.
+    ينسخ اللي سليم بدون إعادة ترميز، ويعيد ترميز اللي ما ينفع بس."""
     import subprocess
+    v, tag, a = info["v"], info["tag"], info["a"]
+    ext_ok = path.suffix.lower() in (".mp4", ".mov", ".m4v")
+    v_ok = v in IPHONE_OK
+    tag_ok = v != "hevc" or tag == "hvc1"
+    a_ok = a is None or a in IPHONE_AUDIO_OK
+    if v_ok and tag_ok and a_ok and ext_ok:
+        return path
+    if not v_ok:
+        vargs = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+    elif v == "hevc":
+        vargs = ["-c:v", "copy", "-tag:v", "hvc1"]
+    else:
+        vargs = ["-c:v", "copy"]
+    aargs = ["-c:a", "copy"] if a_ok else ["-c:a", "aac", "-b:a", "192k"]
     out = path.with_name(path.stem + " (iPhone).mp4")
-    r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-y", "-protocol_whitelist", "file", "-i", str(path), "-c", "copy",
-                        "-tag:v", "hvc1", "-movflags", "+faststart", str(out)],
-                       capture_output=True, text=True, errors="ignore", timeout=600)
-    if r.returncode != 0 or not out.exists():
-        raise RuntimeError("retag failed: " + r.stderr[-300:])
+    cmd = [ffmpeg_bin(), "-hide_banner", "-y", "-protocol_whitelist", "file", "-i", str(path),
+           "-map", "0:v:0", "-map", "0:a:0?", "-t", str(MAX_DURATION), "-fs", str(MAX_BYTES),
+           *vargs, *aargs, "-movflags", "+faststart", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=1800)
+    if r.returncode != 0 or not out.exists() or out.stat().st_size >= MAX_BYTES:
+        out.unlink(missing_ok=True)
+        raise RuntimeError("iphone-safe failed: " + r.stderr[-300:])
     path.unlink(missing_ok=True)
     return out
 
 
-IPHONE_OK = {"h264", "hevc"}
+IPHONE_IMAGE_OK = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif"}
 
 
-def to_h264(path: Path) -> Path:
-    """يحوّل المقطع إلى H.264/AAC عشان يشتغل وينحفظ في الآيفون."""
-    import subprocess
-    out = path.with_name(path.stem + " (iPhone).mp4")
-    cmd = [ffmpeg_bin(), "-hide_banner", "-y", "-protocol_whitelist", "file", "-i", str(path),
-           "-t", str(MAX_DURATION), "-fs", str(MAX_BYTES),
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=1800)
-    if r.returncode != 0 or not out.exists() or out.stat().st_size >= MAX_BYTES:
-        out.unlink(missing_ok=True)
-        raise RuntimeError("convert failed: " + r.stderr[-300:])
+def iphone_safe_image(path: Path) -> Path:
+    """صور WebP/AVIF وغيرها نحولها JPEG عشان تنحفظ في الصور بدون مشاكل."""
+    if path.suffix.lower() in IPHONE_IMAGE_OK:
+        return path
+    from PIL import Image
+    out = path.with_suffix(".jpg")
+    with Image.open(path) as im:
+        im = im.convert("RGB")
+        im.save(out, "JPEG", quality=95, subsampling=0)
     path.unlink(missing_ok=True)
     return out
 
@@ -401,26 +416,30 @@ def _run_job(job_id: str, url: str, mode: str, compat: bool = False):
             return
 
         if compat and mode != "audio":
-            converted = 0
+            heavy = 0
             for it in items:
-                if it["kind"] != "video" or converted >= 3:
-                    continue
                 p = Path(it["path"])
-                codec, tag = probe_video(p)
-                print(f"[job {job_id}] {p.name}: codec={codec} tag={tag}", flush=True)
-                if codec == "hevc" and tag and tag != "hvc1":
-                    try:
-                        it["path"] = str(retag_hvc1(p))
-                    except Exception as e:  # noqa: BLE001
-                        print(f"[job {job_id}] retag -> {e}", flush=True)
-                elif codec and codec not in IPHONE_OK:
-                    update(job_id, stage="converting", progress=None)
-                    converted += 1
-                    try:
-                        it["path"] = str(to_h264(p))
-                        it["vcodec"] = "H.264"
-                    except Exception as e:  # noqa: BLE001
-                        print(f"[job {job_id}] convert -> {e}", flush=True)
+                try:
+                    if it["kind"] == "image":
+                        it["path"] = str(iphone_safe_image(p))
+                        continue
+                    if it["kind"] != "video":
+                        continue
+                    info_v = probe_streams(p)
+                    print(f"[job {job_id}] {p.name}: {info_v}", flush=True)
+                    needs_encode = info_v["v"] and info_v["v"] not in IPHONE_OK
+                    if needs_encode:
+                        if heavy >= 3:
+                            continue
+                        heavy += 1
+                        update(job_id, stage="converting", progress=None)
+                    out = iphone_safe_video(p, info_v)
+                    if out != p:
+                        it["path"] = str(out)
+                        if needs_encode:
+                            it["vcodec"] = "H.264"
+                except Exception as e:  # noqa: BLE001
+                    print(f"[job {job_id}] iphone-safe {p.name} -> {e}", flush=True)
 
         public_items = []
         for it in items:
