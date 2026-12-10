@@ -683,6 +683,24 @@ def health():
     return {"ok": True}
 
 
+_ver = re.search(r'APP_VERSION = "([^"]+)"', (STATIC / "app.js").read_text(encoding="utf-8"))
+APP_VERSION = _ver.group(1) if _ver else ""
+
+
+@app.get("/api/version")
+def version():
+    return JSONResponse({"version": APP_VERSION}, headers={"Cache-Control": "no-store"})
+
+
+@app.middleware("http")
+async def no_stale_pages(request: Request, call_next):
+    """ملفات الواجهة: المتصفح لازم يتأكد من الخادم كل مرة، عشان التحديثات توصل على طول."""
+    res = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        res.headers["Cache-Control"] = "no-cache"
+    return res
+
+
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
 
 if __name__ == "__main__":

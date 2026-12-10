@@ -254,3 +254,9 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 /* بعد الحفظ */
 .primary.saved { background: var(--ok); }
 .primary.saved svg { display: none; }
+
+/* رقم الإصدار فوق الاسم */
+.brand .ver { display: block; font-size: 10.5px; color: var(--muted); line-height: 1; margin-bottom: 2px; }
+/* أثناء الحفظ: رمادي */
+.primary.saving, .primary.saving:disabled { background: #8d8b86; color: #fff; filter: none; }
+.primary.saving svg { display: none; }

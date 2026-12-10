@@ -1,5 +1,5 @@
 // يخزّن واجهة الموقع عشان يفتح بسرعة كتطبيق. طلبات التحميل /api تروح للخادم دائماً.
-const CACHE = "hammil-v6";
+const CACHE = "hammil-v7";
 const SHELL = ["/", "/style.css", "/app.js", "/manifest.webmanifest", "/icons/icon.svg"];
 
 self.addEventListener("install", (e) => {
@@ -16,7 +16,7 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
   // الشبكة أولاً عشان التحديثات توصل، والنسخة المخزنة احتياط
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: "no-cache" })
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request.mode === "navigate" ? "/" : e.request, copy));

@@ -1,3 +1,5 @@
+/* رقم الإصدار: يتغير مع كل تحديث، ويظهر فوق اسم الموقع */
+const APP_VERSION = "7";
 const $ = (id) => document.getElementById(id);
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -318,7 +320,9 @@ function showShareReady(job, files) {
 let homeTimer = null;
 function resetSaveButton() {
   clearTimeout(homeTimer);
-  ui.save.classList.remove("saved");
+  clearTimeout(saveWait);
+  ui.save.classList.remove("saved", "saving");
+  ui.save.disabled = false;
   ui.saveHint.textContent = "";
 }
 function markSaved(goHomeAfter, delay = 3000) {
@@ -340,25 +344,49 @@ function goHome() {
   show(null);
 }
 
-/* الآيفون غالباً ما يبلّغ الموقع إن الحفظ تم (خلل معروف في Safari)، فنعرض «تم الحفظ»
-   أول ما تنفتح قائمة الحفظ، ولو المستخدم سكّرها بدون حفظ نرجّع المقطع زي ما كان. */
+/* ضغطة الحفظ: الزر يصير رمادي «جاري الحفظ…»، ولما يخلص «تم الحفظ ✓» ثم نرجع للرئيسية.
+   الآيفون أحياناً ما يبلّغ الموقع إن الحفظ خلص (خلل في Safari)، فلو ما وصلنا رد خلال
+   ٤ ثواني نعتبره انحفظ. ولو سكّرت القائمة بدون حفظ يرجع الزر زي ما كان. */
+let saveWait = null;
+function markSaving() {
+  clearTimeout(homeTimer);
+  ui.save.classList.remove("saved");
+  ui.save.classList.add("saving");
+  ui.save.disabled = true;
+  ui.saveLabel.textContent = "جاري الحفظ…";
+  ui.saveHint.textContent = "";
+}
+function finishSaved() {
+  clearTimeout(saveWait);
+  ui.save.classList.remove("saving");
+  ui.save.disabled = false;
+  markSaved(true, 3000);
+}
+
 ui.save.addEventListener("click", async () => {
-  if (!current) return;
+  if (!current || ui.save.classList.contains("saving")) return;
   if (ui.save.classList.contains("saved")) return goHome();
+  const job = current;
+  markSaving();
   if (readyFiles) {
-    const job = current, files = readyFiles;
-    // وقت إضافي لين يختار «حفظ الفيديو» من القائمة، عشان يشوف «تم الحفظ» بعد ما تتسكّر
-    markSaved(true, 7000);
+    const files = readyFiles;
+    let settled = false;
+    clearTimeout(saveWait);
+    saveWait = setTimeout(() => { if (!settled && current === job) finishSaved(); }, 4000);
     try {
       await navigator.share({ files });
-      if (current === job) markSaved(true, 3000);   // لو الآيفون بلّغنا: نرجع بعد ٣ ثواني
+      settled = true;
+      if (current === job) finishSaved();
     } catch (e) {
+      settled = true;
+      clearTimeout(saveWait);
+      ui.save.classList.remove("saving");
       restoreAfterShare(job, files, e.name !== "AbortError");
     }
     return;
   }
-  await downloadAll(current);
-  markSaved(true);
+  await downloadAll(job);
+  if (current === job) setTimeout(finishSaved, 800);
 });
 
 function restoreAfterShare(job, files, failed) {
@@ -397,8 +425,24 @@ $("retry").addEventListener("click", () => lastUrl ? start(lastUrl) : show(null)
   }
 })();
 
+$("ver").textContent = `الإصدار ${APP_VERSION}`;
+
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
+    .then((r) => r.update()).catch(() => {});
 }
+
+/* لو الجوال شايل نسخة قديمة: نمسح المخزن ونعيد التحميل مرة وحدة */
+(async () => {
+  try {
+    const { version } = await (await fetch("/api/version", { cache: "no-store" })).json();
+    if (!version || version === APP_VERSION) return sessionStorage.removeItem("hammil-reloaded");
+    if (sessionStorage.getItem("hammil-reloaded") === version) return;
+    sessionStorage.setItem("hammil-reloaded", version);
+    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+    for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.unregister();
+    location.reload();
+  } catch {}
+})();
 
 $("shortcutUrl").textContent = `${location.origin}/api/download?url=`;
