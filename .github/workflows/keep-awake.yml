@@ -1,0 +1,14 @@
+# يزور الموقع كل 10 دقائق من خوادم GitHub عشان Render المجاني ما ينيّمه.
+name: keep-awake
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping
+        run: curl -fsS --retry 3 --retry-delay 20 --max-time 90 https://hammil.onrender.com/api/health

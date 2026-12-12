@@ -497,6 +497,8 @@ def friendly_error(msg: str) -> str:
     m = msg.lower()
     if "unsupported url" in m:
         return "هذا الرابط غير مدعوم. تأكد إنه رابط مقطع وليس صفحة حساب."
+    if "not be comfortable" in m:
+        return "تيك توك مصنّف هذا المقطع «محتوى حساس» وما يعرضه إلا لحساب مسجّل دخول."
     if "private" in m or "login" in m or "sign in" in m or "cookies" in m:
         return "المقطع خاص أو المنصة تطلب تسجيل دخول. جرّب مقطع عام."
     if "not available" in m or "removed" in m or "404" in m:
@@ -539,6 +541,7 @@ def keep_awake_loop():
         time.sleep(600)
         try:
             urllib.request.urlopen(f"{base}/api/health", timeout=30).read()
+            print("[keep-awake] ok", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"[keep-awake] {e}", flush=True)
 
