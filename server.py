@@ -52,15 +52,23 @@ def _cookies_path() -> str | None:
         pairs = [p.strip().split("=", 1) for p in text.replace("\n", ";").split(";") if p.strip()]
         if len(pairs) == 1 and len(pairs[0]) == 1:
             pairs = [["sessionid", pairs[0][0]]]
+        # قيم مربوطة بمتصفح المستخدم وجهازه (حماية البوتات وغيرها): إرسالها من خادم ثاني يخلي تيك توك يرفض (403)
+        browser_bound = {"_waftokenid", "msToken", "s_v_web_id", "tt_chain_token", "tt_csrf_token", "g_state",
+                         "last_visited_page", "passport_fe_beating_status", "delay_guest_mode_vid",
+                         "tiktok_webapp_theme", "tiktok_webapp_theme_source", "tt_ticket_guard_has_set_public_key"}
         lines = ["# Netscape HTTP Cookie File"]
+        seen = set()
         for kv in pairs:
             if len(kv) == 2 and kv[0].strip() and kv[1].strip():
                 name, value = kv[0].strip(), kv[1].strip().strip('"')
+                if name in browser_bound or name in seen:
+                    continue
+                seen.add(name)
                 lines.append(f".tiktok.com\tTRUE\t/\tTRUE\t2147483647\t{name}\t{value}")
         text = "\n".join(lines)
     dst.write_text(text + "\n", encoding="utf-8")
     os.chmod(dst, 0o600)
-    print("[cookies] loaded", flush=True)
+    print(f"[cookies] loaded ({text.count(chr(10))} entries)", flush=True)
     return str(dst)
 
 
