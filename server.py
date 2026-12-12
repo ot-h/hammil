@@ -566,6 +566,10 @@ def cleanup_loop():
 threading.Thread(target=cleanup_loop, daemon=True).start()
 
 
+STARTED = time.time()
+LAST_PING = 0.0
+
+
 def keep_awake_loop():
     """Render المجاني ينيّم الموقع بعد 15 دقيقة بدون زيارات، فنزوره بأنفسنا كل 10 دقائق."""
     import urllib.request
@@ -576,6 +580,8 @@ def keep_awake_loop():
         time.sleep(600)
         try:
             urllib.request.urlopen(f"{base}/api/health", timeout=30).read()
+            global LAST_PING
+            LAST_PING = time.time()
             print("[keep-awake] ok", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"[keep-awake] {e}", flush=True)
@@ -718,7 +724,9 @@ zip_ = zip  # الاسم zip مستخدم كباراميتر فوق
 
 @app.get("/api/health")
 def health():
-    return {"ok": True}
+    # uptime يرجع للصفر لو Render نيّم الموقع وصحّاه، فنعرف منه إذا نام ولا لا
+    ping = round((time.time() - LAST_PING) / 60, 1) if LAST_PING else None
+    return {"ok": True, "uptime_min": round((time.time() - STARTED) / 60, 1), "last_self_ping_min_ago": ping}
 
 
 _ver = re.search(r'APP_VERSION = "([^"]+)"', (STATIC / "app.js").read_text(encoding="utf-8"))

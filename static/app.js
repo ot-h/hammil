@@ -1,5 +1,5 @@
 /* رقم الإصدار: يتغير مع كل تحديث، ويظهر فوق اسم الموقع */
-const APP_VERSION = "8";
+const APP_VERSION = "9";
 const $ = (id) => document.getElementById(id);
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -142,7 +142,7 @@ async function poll(id) {
   } catch (err) {
     return fail(err.message || "انقطع الاتصال");
   }
-  pollTimer = setTimeout(() => poll(id), 600);
+  pollTimer = setTimeout(() => poll(id), 300);
 }
 
 function renderStage(job) {
