@@ -1,5 +1,5 @@
 /* رقم الإصدار: يتغير مع كل تحديث، ويظهر فوق اسم الموقع */
-const APP_VERSION = "7";
+const APP_VERSION = "8";
 const $ = (id) => document.getElementById(id);
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);

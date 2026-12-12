@@ -1,5 +1,5 @@
 // يخزّن واجهة الموقع عشان يفتح بسرعة كتطبيق. طلبات التحميل /api تروح للخادم دائماً.
-const CACHE = "hammil-v7";
+const CACHE = "hammil-v8";
 const SHELL = ["/", "/style.css", "/app.js", "/manifest.webmanifest", "/icons/icon.svg"];
 
 self.addEventListener("install", (e) => {
