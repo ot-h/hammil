@@ -46,7 +46,19 @@ def _cookies_path() -> str | None:
     if not os.path.isfile(src):
         return None
     dst = Path(tempfile.gettempdir()) / "hammil-cookies.txt"
-    shutil.copyfile(src, dst)
+    text = Path(src).read_text(encoding="utf-8", errors="ignore").strip()
+    if "\t" not in text:
+        # بس قيمة sessionid (أو "sessionid=..." أو سطر Cookie كامل): نبني ملف Netscape منها
+        pairs = [p.strip().split("=", 1) for p in text.replace("\n", ";").split(";") if p.strip()]
+        if len(pairs) == 1 and len(pairs[0]) == 1:
+            pairs = [["sessionid", pairs[0][0]]]
+        lines = ["# Netscape HTTP Cookie File"]
+        for kv in pairs:
+            if len(kv) == 2 and kv[0].strip() and kv[1].strip():
+                name, value = kv[0].strip(), kv[1].strip().strip('"')
+                lines.append(f".tiktok.com\tTRUE\t/\tTRUE\t2147483647\t{name}\t{value}")
+        text = "\n".join(lines)
+    dst.write_text(text + "\n", encoding="utf-8")
     os.chmod(dst, 0o600)
     print("[cookies] loaded", flush=True)
     return str(dst)
