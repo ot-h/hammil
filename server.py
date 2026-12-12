@@ -37,7 +37,22 @@ WORK.mkdir(exist_ok=True)
 
 KEEP_SECONDS = 30 * 60          # نحذف الملفات بعد نصف ساعة
 MAX_PARALLEL = int(os.environ.get("MAX_PARALLEL", "2"))
-COOKIES = os.environ.get("COOKIES_FILE")
+
+
+def _cookies_path() -> str | None:
+    """cookies.txt من Secret Files في Render (أو COOKIES_FILE). ننسخه لمكان قابل للكتابة
+    لأن yt-dlp يحدّث الكوكيز بعد كل تحميل، و/etc/secrets للقراءة فقط."""
+    src = os.environ.get("COOKIES_FILE") or "/etc/secrets/cookies.txt"
+    if not os.path.isfile(src):
+        return None
+    dst = Path(tempfile.gettempdir()) / "hammil-cookies.txt"
+    shutil.copyfile(src, dst)
+    os.chmod(dst, 0o600)
+    print("[cookies] loaded", flush=True)
+    return str(dst)
+
+
+COOKIES = _cookies_path()
 MAX_BYTES = int(os.environ.get("MAX_MB", "2000")) * 1024 * 1024   # أقصى حجم ملف
 MAX_DURATION = int(os.environ.get("MAX_MINUTES", "180")) * 60     # أقصى مدة مقطع
 RATE_LIMIT = int(os.environ.get("RATE_LIMIT", "30"))              # طلبات لكل 10 دقائق لكل جهاز  # اختياري: cookies.txt لإنستقرام/يوتيوب
