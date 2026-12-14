@@ -1,5 +1,5 @@
 /* رقم الإصدار: يتغير مع كل تحديث، ويظهر فوق اسم الموقع */
-const APP_VERSION = "9";
+const APP_VERSION = "10";
 const $ = (id) => document.getElementById(id);
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -137,7 +137,7 @@ async function poll(id) {
     if (!r.ok) throw new Error((await r.json()).detail);
     const job = await r.json();
     if (job.stage === "done") return done(job);
-    if (job.stage === "error") return fail(job.error);
+    if (job.stage === "error") return fail(job.error, job.detail);
     renderStage(job);
   } catch (err) {
     return fail(err.message || "انقطع الاتصال");
@@ -403,9 +403,12 @@ function restoreAfterShare(job, files, failed) {
   }
 }
 
-function fail(msg) {
+function fail(msg, detail = "") {
   clearTimeout(pollTimer);
   $("errorText").textContent = msg || "صار خطأ غير متوقع";
+  // السبب التقني بخط صغير: لو صوّرت الشاشة نعرف وش صار بالضبط
+  $("errorDetail").textContent = detail || "";
+  $("errorDetail").hidden = !detail;
   show(ui.errorCard);
 }
 

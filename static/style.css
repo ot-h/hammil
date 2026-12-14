@@ -260,3 +260,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 /* أثناء الحفظ: رمادي */
 .primary.saving, .primary.saving:disabled { background: #8d8b86; color: #fff; filter: none; }
 .primary.saving svg { display: none; }
+
+/* سبب الخطأ التقني */
+.error .detail { display: block; margin-top: 8px; color: var(--muted); font-size: 11px; opacity: .75;
+  word-break: break-word; text-align: left; font-family: ui-monospace, monospace; }

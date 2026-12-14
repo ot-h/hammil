@@ -284,11 +284,33 @@ def probe_streams(path: Path) -> dict:
     import subprocess
     r = subprocess.run([ffmpeg_bin(), "-hide_banner", "-protocol_whitelist", "file", "-i", str(path)],
                        capture_output=True, text=True, errors="ignore", timeout=30)
-    v = re.search(r"Video: (\w+)(?:[^\n]*?\((\w{4}) / 0x)?", r.stderr)
+    # صورة الغلاف داخل ملفات الصوت تظهر كـ Video (mjpeg/png) — مو مقطع حقيقي
+    v = next((m for m in re.finditer(r"Video: (\w+)(?:[^\n]*?\((\w{4}) / 0x)?[^\n]*", r.stderr)
+              if "attached pic" not in m.group(0) and m.group(1).lower() not in ("mjpeg", "png", "bmp")), None)
     a = re.search(r"Audio: (\w+)", r.stderr)
+    size = re.search(r", (\d{2,5})x(\d{2,5})", v.group(0)) if v else None
     return {"v": v.group(1).lower() if v else None,
             "tag": (v.group(2) or "").lower() if v else "",
-            "a": a.group(1).lower() if a else None}
+            "a": a.group(1).lower() if a else None,
+            "w": int(size.group(1)) if size else None, "h": int(size.group(2)) if size else None}
+
+
+def classify(path: Path) -> dict | None:
+    """نحدد نوع الملف من محتواه (مو من امتداده): صورة، مقطع، صوت، أو نتجاهله."""
+    w, h = image_size(path)
+    if w:
+        return item_from_image(path)
+    try:
+        s = probe_streams(path)
+    except Exception:  # noqa: BLE001
+        return None
+    if s["v"]:
+        info = {"width": s["w"], "height": s["h"]}
+        return {"path": str(path), "kind": "video", "width": s["w"], "height": s["h"],
+                "vcodec": codec_label(s["v"]), "quality": quality_label(info, "video")}
+    if s["a"]:
+        return {"path": str(path), "kind": "audio", "quality": "صوت"}
+    return None
 
 
 IPHONE_OK = {"h264", "hevc"}
@@ -377,7 +399,10 @@ def fetch_with_ytdlp(job_dir: Path, url: str, mode: str, compat: bool, hook):
                 new = sorted(list_files(job_dir) - before, key=lambda p: p.stat().st_size)
                 if new:
                     items.append(item_from_video(new[-1], r or e, mode))
-            elif mode != "audio" and e.get("thumbnail"):
+            elif (mode != "audio" and e.get("thumbnail")
+                  and any(k in (e.get("extractor_key") or info.get("extractor_key") or "").lower()
+                          for k in ("instagram", "threads"))):
+                # صور منشورات إنستقرام بس. باقي المنصات: لو ما فيه فيديو ما نحمّل الصورة المصغّرة بداله
                 title = re.sub(r'[\\/:*?"<>|.]', " ", (e.get("title") or "image"))[:60].strip()
                 p = fetch_image(e["thumbnail"], job_dir / f"{title} {i:02d}")
                 items.append(item_from_image(p))
@@ -397,15 +422,46 @@ def fetch_with_gallerydl(job_dir: Path, url: str):
         config.set(("extractor",), "directory", [])
         config.set(("extractor",), "image-range", f"1-{MAX_ITEMS}")
         config.set(("downloader",), "filesize-max", f"{MAX_BYTES // (1024 * 1024)}M")
+        config.set(("extractor", "tiktok"), "audio", False)   # صور تيك توك بدون ملف الموسيقى
         if COOKIES and Path(COOKIES).exists():
             config.set(("extractor",), "cookies", COOKIES)
         gjob.DownloadJob(url).run()
     items = []
     for p in sorted(list_files(gdir)):
-        if p.suffix.lower() in (".mp4", ".mov", ".webm", ".m4v"):
-            items.append({"path": str(p), "kind": "video", "quality": "الأصلية"})
-        else:
-            items.append(item_from_image(p))
+        it = classify(p)
+        # منشورات صور تيك توك تجي معها الموسيقى: نتركها ونخلي الصور والمقاطع بس
+        if it and it["kind"] != "audio":
+            items.append(it)
+    return items
+
+
+X_HOSTS = {"x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.x.com", "mobile.twitter.com"}
+
+
+def fetch_x_photos(job_dir: Path, url: str) -> list[dict]:
+    """صور منشورات إكس من واجهة التضمين الرسمية العامة (اللي تستخدمها المواقع لعرض التغريدات)."""
+    import json
+    import math
+    import urllib.request
+    from urllib.parse import urlsplit
+    from yt_dlp.jsinterp import js_number_to_string
+    m = re.search(r"/status(?:es)?/(\d+)", url)
+    if not m or (urlsplit(url).hostname or "").lower() not in X_HOSTS:
+        return []
+    twid = m.group(1)
+    token = js_number_to_string((int(twid) / 1e15) * math.pi, 36).translate(str.maketrans(dict.fromkeys("0.")))
+    req = urllib.request.Request(f"https://cdn.syndication.twimg.com/tweet-result?id={twid}&token={token}",
+                                 headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = json.load(r)
+    items = []
+    photos = [d.get("media_url_https") for d in data.get("mediaDetails") or [] if d.get("type") == "photo"]
+    for i, src in enumerate([p for p in photos if p][:MAX_ITEMS], 1):
+        if not re.match(r"^https://pbs\.twimg\.com/media/[\w-]+\.(jpg|jpeg|png|webp)$", src):
+            continue
+        base, ext = src.rsplit(".", 1)
+        p = fetch_image(f"{base}?format={ext}&name=orig", job_dir / f"x-{twid}-{i:02d}")   # أعلى دقة
+        items.append(item_from_image(p))
     return items
 
 
@@ -415,7 +471,7 @@ def run_job(job_id: str, url: str, mode: str, compat: bool = False):
         _run_job(job_id, url, mode, compat)
     except Exception as e:  # noqa: BLE001
         print(f"[job {job_id}] crashed -> {e!r}", flush=True)
-        update(job_id, stage="error", error=friendly_error(str(e)))
+        update(job_id, stage="error", error=friendly_error(str(e), url), detail=error_detail(str(e)))
 
 
 def _run_job(job_id: str, url: str, mode: str, compat: bool = False):
@@ -448,16 +504,31 @@ def _run_job(job_id: str, url: str, mode: str, compat: bool = False):
             items, info = fetch_with_ytdlp(job_dir, url, mode, compat, hook)
         except Exception as e:  # noqa: BLE001
             items, err = [], e
+        audio_only = []
+        if mode != "audio" and items:
+            # منشور صور تيك توك: yt-dlp يجيب الموسيقى بس. نعتبره بدون نتيجة ونجرب الصور
+            checked = [classify(Path(it["path"])) if it["kind"] == "video" else it for it in items]
+            if all(c and c["kind"] == "audio" for c in checked):
+                audio_only, items = checked, []
+        if mode != "audio":
+            try:
+                photos = fetch_x_photos(job_dir, url)   # إكس: صور المنشور (مع المقطع لو فيه)
+                if photos:
+                    items = items + photos
+            except Exception as e:  # noqa: BLE001
+                print(f"[job {job_id}] x-photos -> {e}", flush=True)
         if not items and mode != "audio":
             try:
                 update(job_id, stage="downloading", progress=None, part="image")
                 items = fetch_with_gallerydl(job_dir, url)
             except Exception as e:  # noqa: BLE001
                 print(f"[job {job_id}] gallery-dl -> {e}", flush=True)
+        if not items and audio_only:
+            items = audio_only
         if not items:
             msg = str(err) if err else "no media found"
             print(f"[job {job_id}] {url} -> {msg}", flush=True)
-            update(job_id, stage="error", error=friendly_error(msg))
+            update(job_id, stage="error", error=friendly_error(msg, url), detail=error_detail(msg))
             return
 
         if compat and mode != "audio":
@@ -528,8 +599,20 @@ def _run_job(job_id: str, url: str, mode: str, compat: bool = False):
         )
 
 
-def friendly_error(msg: str) -> str:
+def error_detail(msg: str) -> str:
+    """سبب تقني قصير يظهر تحت الرسالة، عشان نعرف وش صار بالضبط."""
+    m = re.sub(r"https?://\S+", "", msg)
+    m = re.sub(r"^(ERROR: )?(\[[\w:]+\] )?([\w-]+: )?", "", m.strip()).split(". Use --cookies")[0]
+    return m.strip()[:160]
+
+
+def friendly_error(msg: str, url: str = "") -> str:
     m = msg.lower()
+    host = url.lower()
+    if ("youtube.com" in host or "youtu.be" in host) and "private video" not in m:
+        return "يوتيوب حاجب الخادم المجاني حالياً، فما نقدر نحمّل منه."
+    if "ip address is blocked" in m:
+        return "المنصة حاجبة هذا المقطع عن الخادم، فما نقدر نحمّله."
     if "unsupported url" in m:
         return "هذا الرابط غير مدعوم. تأكد إنه رابط مقطع وليس صفحة حساب."
     if "not be comfortable" in m:
