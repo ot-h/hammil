@@ -40,13 +40,18 @@ MAX_PARALLEL = int(os.environ.get("MAX_PARALLEL", "2"))
 
 
 def _cookies_path() -> str | None:
-    """cookies.txt من Secret Files في Render (أو COOKIES_FILE). ننسخه لمكان قابل للكتابة
+    """الكوكيز من متغيّر TIKTOK_COOKIES، أو cookies.txt من Secret Files في Render (أو COOKIES_FILE). ننسخه لمكان قابل للكتابة
     لأن yt-dlp يحدّث الكوكيز بعد كل تحميل، و/etc/secrets للقراءة فقط."""
     src = os.environ.get("COOKIES_FILE") or "/etc/secrets/cookies.txt"
-    if not os.path.isfile(src):
+    # في Railway: الكوكيز في متغيّر اسمه TIKTOK_COOKIES بدل ملف
+    text = (os.environ.get("TIKTOK_COOKIES") or "").strip()
+    if not text:
+        if not os.path.isfile(src):
+            return None
+        text = Path(src).read_text(encoding="utf-8", errors="ignore").strip()
+    if not text:
         return None
     dst = Path(tempfile.gettempdir()) / "hammil-cookies.txt"
-    text = Path(src).read_text(encoding="utf-8", errors="ignore").strip()
     if "\t" not in text:
         # بس قيمة sessionid (أو "sessionid=..." أو سطر Cookie كامل): نبني ملف Netscape منها
         pairs = [p.strip().split("=", 1) for p in text.replace("\n", ";").split(";") if p.strip()]
